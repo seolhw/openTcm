@@ -1,0 +1,9 @@
+# Include inside the HTTPS server block for APP_BASE_URL.
+# Keep the original /sync/ prefix when forwarding requests.
+location ^~ /sync/ {
+    client_max_body_size 16m;
+    proxy_read_timeout 65s;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_pass http://127.0.0.1:8787;
+}

@@ -1,0 +1,9 @@
+.env
+.env.*local
+flutter_app/.dart_tool/
+flutter_app/build/
+flutter_app/sync_server/.env
+flutter_app/sync_server/node_modules/
+flutter_app/windows/
+flutter_app/ios/
+flutter_app/android/
