@@ -26,7 +26,9 @@ Open TCM 是一个开源的中医药知识库系统，旨在为中医药文化�
 
 ## Flutter 同步与 Vercel 部署
 
-把仓库根目录作为 Vercel 项目根目录，保留 `flutter_app/sync_server/import.mjs` 和 `queries.mjs`。Next.js 直接提供 `/sync/*`，无需额外启动 Node 服务或配置反向代理。推荐使用 Node.js 22 和仓库锁定的 pnpm 版本。保留原有 Payload 迁移流程，部署前核对目标数据库。
+把仓库根目录作为 Vercel 项目根目录，保留 `flutter_app/sync_server/import.mjs` 和 `queries.mjs`。Next.js 直接提供 `/sync/*`，无需额外启动 Node 服务或配置反向代理。推荐使用 Node.js 22 和仓库锁定的 pnpm 版本。
+
+部署前核对目标数据库。Vercel 执行 `pnpm run build && pnpm run migrate:deploy`。后一步通过 pg 只读检查迁移历史，遇到服务关闭等临时连接错误时等待 2 秒和 4 秒后各重试一次。所有迁移已应用时直接完成。有待执行的迁移或新库没有迁移表时，只调用一次 Payload 迁移命令。写入失败会中止部署，不自动重试。可用 `node --test scripts/migration-check.test.mjs` 在不连接数据库的情况下验证检查逻辑。
 
 在 Vercel 项目的 Production 环境配置以下变量，保存后重新部署。不要给密钥添加 NEXT_PUBLIC_ 前缀。
 

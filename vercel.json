@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "buildCommand": "pnpm run build && pnpm run payload migrate",
+  "buildCommand": "pnpm run build && pnpm run migrate:deploy",
   "installCommand": "pnpm install",
   "framework": "nextjs",
   "crons": [{ "path": "/sync/prune", "schedule": "15 3 * * *" }]
