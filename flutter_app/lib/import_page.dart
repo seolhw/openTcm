@@ -187,62 +187,45 @@ class _ImportPageState extends State<ImportPage> {
   }
 
   Future<void> confirmRemoval(Hit h) async {
-    String email = '', password = '';
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          title: const Text('确认删除共享资料？'),
-          scrollable: true,
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(description(h), style: Theme.of(ctx).textTheme.titleMedium),
-              for (final f in h.catalog.labels.entries.skip(1))
-                if ((h.row[f.key] ?? '') != '')
-                  Text('${f.value}　${h.row[f.key]}'),
-              const SizedBox(height: 16),
-              Text(
-                '所有设备同步后都会移除这条记录，无法撤销。请使用后台账号确认。',
-                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-              ),
-              TextField(
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: '后台邮箱'),
-                onChanged: (v) => update(() => email = v.trim()),
-              ),
-              TextField(
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: const InputDecoration(labelText: '后台密码'),
-                onChanged: (v) => update(() => password = v),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(ctx).colorScheme.error,
-              ),
-              onPressed: email.isEmpty || password.isEmpty
-                  ? null
-                  : () => Navigator.pop(ctx, true),
-              child: const Text('确认删除'),
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认删除共享资料？'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(description(h), style: Theme.of(ctx).textTheme.titleMedium),
+            for (final f in h.catalog.labels.entries.skip(1))
+              if ((h.row[f.key] ?? '') != '')
+                Text('${f.value}　${h.row[f.key]}'),
+            const SizedBox(height: 16),
+            Text(
+              '所有设备同步后都会移除这条记录，无法撤销。',
+              style: TextStyle(color: Theme.of(ctx).colorScheme.error),
             ),
           ],
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认删除'),
+          ),
+        ],
       ),
     );
     if (ok != true || !mounted) return;
     await run('正在删除', () async {
       try {
-        await widget.repo.deleteImported(h, email, password);
+        await widget.repo.deleteImported(h);
         candidates.clear();
         moreMatches = false;
         chat.add((
@@ -254,7 +237,6 @@ class _ImportPageState extends State<ImportPage> {
       } catch (_) {
         chat.add((false, '未收到删除结果，请稍后重新查询。'));
       } finally {
-        password = '';
         if (mounted) await widget.refresh();
       }
     });

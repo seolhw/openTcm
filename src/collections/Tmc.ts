@@ -7,7 +7,7 @@ export const Tmc: CollectionConfig = {
     create: () => true,
     read: () => true,
     update: () => true,
-    delete: ({ req }) => Boolean(req.user),
+    delete: ({ req }) => req.user ? { source: { equals: '3' } } : false,
   },
   fields: [
     {
@@ -33,6 +33,7 @@ export const Tmc: CollectionConfig = {
     },
     {
       name: 'source', // 数据库来源
+      access: { update: ({ req }) => Boolean(req.user) },
       defaultValue: '3',
       type: 'select',
       required: false,

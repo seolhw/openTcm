@@ -286,32 +286,15 @@ class Repository {
     return result;
   }
 
-  Future<void> deleteImported(Hit hit, String email, String password) async {
+  Future<void> deleteImported(Hit hit) async {
     final row = hit.row;
     if (row['source']?.toString() != '3' || row['updatedAt'] == null) {
       throw const FormatException('只能删除已同步的用户自建资料');
     }
-    final login = await _client
-        .post(
-          Uri.parse(url).resolve('/api/users/login'),
-          headers: {'Content-Type': 'application/json'},
-          body: utf8.encode(jsonEncode({'email': email, 'password': password})),
-        )
-        .timeout(const Duration(seconds: 20));
-    if (login.statusCode != 200) {
-      throw const FormatException('后台登录失败，请检查账号，稍后重试。');
-    }
-    final token = decodePage(login.bodyBytes)['token'];
-    if (token is! String || token.isEmpty) {
-      throw const FormatException('未取得登录凭证，未执行删除。');
-    }
     final response = await _client
         .post(
           Uri.parse('$url/delete'),
-          headers: {
-            'Authorization': 'JWT $token',
-            'Content-Type': 'application/json',
-          },
+          headers: {'Content-Type': 'application/json'},
           body: utf8.encode(
             jsonEncode({
               'collection': hit.catalog.name,

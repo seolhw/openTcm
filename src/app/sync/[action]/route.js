@@ -1,7 +1,4 @@
 import pg from 'pg'
-import configPromise from '@payload-config'
-import { getPayload } from 'payload'
-import { deleteImported } from '../../../../flutter_app/sync_server/delete.mjs'
 import { processImport } from '../../../../flutter_app/sync_server/import.mjs'
 import { page, prune, status } from '../../../../flutter_app/sync_server/queries.mjs'
 
@@ -70,19 +67,12 @@ async function handle(request, context) {
   const reply = (data, status = 200) => Response.json(data, { status, headers: headers(request) })
   const auth = request.headers.get('authorization')
   try {
-    if (request.method === 'POST' && action === 'delete') {
-      if (!auth?.startsWith('JWT ')) return reply({ error: '删除需要后台账号验证' }, 401)
-      const payload = await getPayload({ config: configPromise })
-      const { user } = await payload.auth({ headers: new Headers({ authorization: auth }) })
-      if (user?.collection !== 'users') return reply({ error: '请重新登录后台账号' }, 401)
-      const body = await request.json().catch(() => null)
-      const result = await deleteImported(database(), body)
-      expires = 0
-      return reply(result)
-    }
-    if (request.method === 'POST' && ['map', 'import'].includes(action)) {
+    if (request.method === 'POST' && ['map', 'import', 'delete'].includes(action)) {
+      if (action === 'delete' && request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
+        return reply({ error: '需要 JSON 请求' }, 415)
+      }
       const result = await processImport(request.body, database(), action)
-      if (action === 'import') expires = 0
+      if (action !== 'map') expires = 0
       return reply(result)
     }
     if (request.method !== 'GET') return reply({ error: 'Method not allowed' }, 405)

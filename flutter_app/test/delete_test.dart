@@ -10,7 +10,7 @@ import 'package:sembast/sembast_memory.dart' hide Finder;
 
 void main() {
   testWidgets(
-    'local deletion lookup, cancel, login and delete only selected ID',
+    'local deletion lookup, cancel and delete without login for only selected ID',
     (tester) async {
       final db = await databaseFactoryMemory.openDatabase('delete');
       final requests = <http.Request>[];
@@ -18,9 +18,6 @@ void main() {
         database: db,
         client: MockClient((req) async {
           requests.add(req);
-          if (req.url.path == '/api/users/login') {
-            return http.Response('{"token":"demo"}', 200);
-          }
           return http.Response(
             '{"collection":"tmc","id":2,"deleted":true}',
             200,
@@ -29,11 +26,15 @@ void main() {
       );
       addTearDown(repo.close);
       final seed = db.transaction((txn) async {
-        for (final i in [1, 2]) {
+        for (final i in [1, 2, 3]) {
           await intMapStoreFactory.store('tmc').record(i).put(txn, {
             'id': i,
             'name': '测试药',
-            'source': i == 1 ? '1' : '3',
+            'source': i == 2
+                ? '3'
+                : i == 1
+                ? '1'
+                : '2',
             'userSource': '内部资料',
             'taste': '示例',
             'updatedAt': '2026-01-01T00:00:00Z',
@@ -54,6 +55,7 @@ void main() {
       await tester.pumpAndSettle();
       await tap(find.byTooltip('查找自建资料'));
       expect(find.textContaining('测试药 #1'), findsNothing);
+      expect(find.textContaining('测试药 #3'), findsNothing);
       final item = find.textContaining('测试药 #2');
       await tap(item);
       await tap(find.text('取消'));
@@ -63,15 +65,10 @@ void main() {
         of: find.byType(AlertDialog),
         matching: find.byType(TextField),
       );
-      await tester.enterText(fields.first, 'demo@example.com');
-      await tester.enterText(fields.last, 'example-only');
-      await tester.pumpAndSettle();
+      expect(fields, findsNothing);
       await tap(find.text('确认删除'));
-      expect(requests.map((r) => r.url.path), [
-        '/api/users/login',
-        '/sync/delete',
-      ]);
-      expect(requests.last.headers['Authorization'], 'JWT demo');
+      expect(requests.map((r) => r.url.path), ['/sync/delete']);
+      expect(requests.single.headers['Authorization'], isNull);
       expect(jsonDecode(utf8.decode(requests.last.bodyBytes))['id'], 2);
       expect(find.textContaining('已从共享数据库删除'), findsOneWidget);
     },

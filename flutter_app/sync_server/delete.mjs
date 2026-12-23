@@ -2,7 +2,7 @@ function reject(message, publicStatus) {
   throw Object.assign(new Error(message), { publicStatus })
 }
 
-// The caller verifies the Payload user. Only one reviewed, unchanged import may be removed.
+// Only one reviewed, unchanged import may be removed.
 export async function deleteImported(db, body) {
   const { collection, id, name, updatedAt, confirmed } = body ?? {}
   if (!['tmc', 'prescription'].includes(collection) || !Number.isSafeInteger(id) ||

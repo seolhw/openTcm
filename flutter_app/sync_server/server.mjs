@@ -32,13 +32,18 @@ createServer(async (req,res) => {
   res.setHeader('Cache-Control','no-store')
   try {
     const {pathname,searchParams:q} = new URL(req.url,'http://localhost')
-    if (pathname==='/sync/map'||pathname==='/sync/import') {
+    if (pathname==='/sync/map'||pathname==='/sync/import'||pathname==='/sync/delete') {
       if(req.method==='OPTIONS'){
         res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type')
         res.setHeader('Access-Control-Allow-Methods','POST')
         return res.writeHead(204).end()
       }
-      if(req.method==='POST')return await handleImport(req,res,db,pathname.split('/').at(-1))
+      if(req.method==='POST'){
+        if(pathname==='/sync/delete' && req.headers['content-type']?.split(';')[0].trim()!=='application/json') return res.writeHead(415).end()
+        await handleImport(req,res,db,pathname.split('/').at(-1))
+        if(pathname!=='/sync/map') expires=0
+        return
+      }
     }
     if (req.method !== 'GET') return res.writeHead(405).end()
     let data

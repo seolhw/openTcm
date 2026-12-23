@@ -1,3 +1,5 @@
+import { deleteImported } from './delete.mjs'
+
 const fields = {
   prescription: ['name', 'composition', 'mainIndication', 'effect'],
   tmc: ['name', 'taste', 'meridian'],
@@ -192,6 +194,7 @@ export async function processImport(stream, db, path) {
     body = JSON.parse(Buffer.concat(chunks).toString())
   } catch {}
   requireInput(body && typeof body === 'object', '请求格式错误')
+  if (path === 'delete') return deleteImported(db, body)
   return path === 'map' ? { ...await suggest(body), supportsUserSource: true } : insertRows(db, body)
 }
 
