@@ -3,7 +3,7 @@
     <application
         android:label="Open TCM"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/open_tcm">
         <activity
             android:name=".MainActivity"
             android:exported="true"

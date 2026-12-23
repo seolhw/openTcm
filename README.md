@@ -36,14 +36,13 @@ Open TCM 是一个开源的中医药知识库系统，旨在为中医药文化�
 | --- | --- |
 | POSTGRES_URL | 原有 PostgreSQL 连接，建议使用连接池地址 |
 | PAYLOAD_SECRET | 保留原有 Payload 密钥 |
-| IMPORT_TOKEN | DeepSeek 映射和批量写入使用的导入口令。可沿用本机同步服务的口令，未设置时两个接口关闭 |
 | DEEPSEEK_API_KEY | 聊天映射需要，DEEPSEEK_MODEL 默认 deepseek-flash |
 | CRON_SECRET | 单独生成的随机密钥，至少 16 位。Vercel 每天 UTC 03:15 请求 /sync/prune 清理过期日志 |
 | WEB_ORIGIN | 可选。Flutter Web 使用其他域名时填写其完整来源，不含路径。本机 Chrome 调试来源已允许 |
 
 当前数据库已安装 open_tcm_sync。新数据库需先完成 Payload 迁移，再用具备建表和触发器权限的账号从根目录执行一次 `node --env-file=.env flutter_app/sync_server/install.mjs`。部署不会自动修改同步表结构。
 
-部署后访问 `/sync/status` 应看到 prescription、tmc 的版本信息。用 `/sync/full?collection=tmc&limit=1` 检查首条记录。读取接口公开，上传通过 Bearer 口令授权。上传沿用数据库直接插入方式，不会运行 Payload 搜索索引钩子。需要在原网站搜索新增内容时，另行重建 Payload 搜索索引。
+部署后访问 `/sync/status` 应看到 prescription、tmc 的版本信息。用 `/sync/full?collection=tmc&limit=1` 检查首条记录。导入助手不使用口令。部署前请在网关或防火墙限制 /sync/map 和 /sync/import 仅允许公司网络访问，否则公网用户也能消耗模型额度并新增数据。上传沿用数据库直接插入方式，不会运行 Payload 搜索索引钩子。需要在原网站搜索新增内容时，另行重建 Payload 搜索索引。
 
 Flutter 端的 APP_BASE_URL 填站点根地址。更新配置和启动步骤见 [Flutter 说明](flutter_app/README.md)。本地测试可在根目录运行 `pnpm dev`，然后在 flutter_app 下执行 `flutter run -d chrome --dart-define=APP_BASE_URL=http://localhost:3000`。
 

@@ -9,6 +9,9 @@ import 'public_config.dart';
 
 typedef Entry = Map<String, dynamic>;
 typedef Results = ({List<Entry> docs, int total, bool ready});
+typedef Hit = ({Catalog catalog, Entry row});
+typedef SearchPage = ({List<Hit> hits, int total, bool ready});
+const sourceNames = {'1': '初始数据库', '2': '经方100首'};
 
 enum Catalog {
   prescription('方剂', {
@@ -81,6 +84,33 @@ class Repository {
   static final _outbox = stringMapStoreFactory.store('outbox');
   static StoreRef<int, Entry> _store(Catalog c, bool slot) =>
       intMapStoreFactory.store(slot ? 'stage_${c.name}' : c.name);
+
+  Future<Entry?> localRecord(Catalog catalog, int id) async {
+    final database = await db;
+    return database.transaction((txn) async {
+      final meta = await _meta.record(catalog.name).get(txn);
+      return _store(catalog, meta?['slot'] == true).record(id).get(txn);
+    });
+  }
+
+  // Only read a published snapshot. A partial download lives in the other slot.
+  Future<List<Hit>> classics(Transaction txn) async {
+    const catalog = Catalog.prescription;
+    final meta = await _meta.record(catalog.name).get(txn);
+    if (meta == null) return [];
+    final rows = await _store(catalog, meta['slot'] == true).find(
+      txn,
+      finder: Finder(
+        filter: Filter.or([
+          Filter.equals('source', '2'),
+          Filter.equals('source', 2),
+        ]),
+        sortOrders: [SortOrder(Field.key, false)],
+      ),
+    );
+    return [for (final r in rows) (catalog: catalog, row: r.value)];
+  }
+
   Future<bool>? _active;
   Future<bool> sync() => _active ??= _pull().whenComplete(() {
     _active = null;
@@ -217,7 +247,7 @@ class Repository {
     return changed;
   }
 
-  Future<Entry> postImport(String route, String token, Entry body) async {
+  Future<Entry> postImport(String route, Entry body) async {
     final uri = Uri.parse('$url/$route');
     if (uri.scheme != 'https' &&
         !['localhost', '127.0.0.1', '10.0.2.2'].contains(uri.host)) {
@@ -226,10 +256,7 @@ class Repository {
     final response = await _client
         .post(
           uri,
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
+          headers: {'Content-Type': 'application/json'},
           body: utf8.encode(jsonEncode(body)),
         )
         .timeout(const Duration(seconds: 60));
@@ -290,11 +317,39 @@ class Repository {
     int page, {
     int pages = 1,
   }) async {
+    final result = await searchCatalogs(
+      [catalog],
+      words,
+      fields,
+      sourceNames.keys.toSet(),
+      page,
+      pages: pages,
+    );
+    return (
+      docs: result.hits.map((hit) => hit.row).toList(),
+      total: result.total,
+      ready: result.ready,
+    );
+  }
+
+  Future<SearchPage> searchCatalogs(
+    List<Catalog> catalogs,
+    List<String> words,
+    List<String> fields,
+    Set<String> sources,
+    int page, {
+    int pages = 1,
+  }) async {
     final terms = words.map((s) => s.toLowerCase()).toList();
-    final filter = terms.isEmpty
+    // Selecting all sources also includes imports without a source tag.
+    final allSources = sources.containsAll(sourceNames.keys);
+    final filter = terms.isEmpty && allSources
         ? null
         : Filter.custom((record) {
             final row = record.value as Entry;
+            if (!allSources && !sources.contains(row['source']?.toString())) {
+              return false;
+            }
             return terms.every(
               (term) => fields.any(
                 (key) =>
@@ -303,26 +358,38 @@ class Repository {
             );
           });
     return (await db).transaction((txn) async {
-      final state = await _meta.record(catalog.name).get(txn);
-      final store = _store(catalog, state?['slot'] == true);
-      final total = await store.count(txn, filter: filter);
-      final rows = await store.find(
-        txn,
-        finder: Finder(
-          filter: filter,
-          offset: (page - 1) * limit,
-          limit: limit * pages,
-          sortOrders: [SortOrder(Field.key)],
-        ),
-      );
-      return (
-        docs: rows.map((r) => r.value).toList(),
-        total: total,
-        ready:
-            state != null ||
-            await StoreRef<String, String>('meta').record('version').get(txn) !=
-                null,
-      );
+      final hits = <Hit>[];
+      var skip = (page - 1) * limit;
+      var total = 0;
+      var ready = true;
+      for (final catalog in catalogs) {
+        final state = await _meta.record(catalog.name).get(txn);
+        if (state == null &&
+            await StoreRef<String, String>('meta').record('version').get(txn) ==
+                null) {
+          ready = false;
+        }
+        final store = _store(catalog, state?['slot'] == true);
+        final count = await store.count(txn, filter: filter);
+        total += count;
+        if (skip >= count) {
+          skip -= count;
+          continue;
+        }
+        if (hits.length >= limit * pages) continue;
+        final rows = await store.find(
+          txn,
+          finder: Finder(
+            filter: filter,
+            offset: skip,
+            limit: limit * pages - hits.length,
+            sortOrders: [SortOrder(Field.key, false)],
+          ),
+        );
+        hits.addAll(rows.map((r) => (catalog: catalog, row: r.value)));
+        skip = 0;
+      }
+      return (hits: hits, total: total, ready: ready);
     });
   }
 

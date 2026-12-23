@@ -68,7 +68,7 @@ async function handle(request, context) {
   const auth = request.headers.get('authorization')
   try {
     if (request.method === 'POST' && ['map', 'import'].includes(action)) {
-      const result = await processImport(auth, request.body, database(), action)
+      const result = await processImport(request.body, database(), action)
       if (action === 'import') expires = 0
       return reply(result)
     }

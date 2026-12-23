@@ -4,6 +4,9 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val signingDir = file(System.getProperty("user.home") + "/.android/open-tcm")
+val releasePassword = signingDir.resolve("release.password")
+
 android {
     namespace = "com.example.open_tcm"
     compileSdk = flutter.compileSdkVersion
@@ -15,8 +18,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.open_tcm"
+        applicationId = "fun.huiwang.opentcm"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -29,12 +31,28 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("production") {
+            storeFile = signingDir.resolve("release.jks")
+            keyAlias = "open-tcm"
+            if (releasePassword.isFile) {
+                storePassword = releasePassword.readText().trim()
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("production")
         }
+    }
+}
+
+// Keep existing development installations and their local study data.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) {
+        it.applicationId.set("com.example.open_tcm")
     }
 }
 

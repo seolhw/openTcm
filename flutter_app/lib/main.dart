@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'catalog.dart';
-import 'polling.dart';
 import 'import_page.dart';
+import 'polling.dart';
+import 'search_widgets.dart';
+import 'study_page.dart';
+import 'study.dart';
 
 void main() => runApp(const OpenTcm());
-
-const ink = Color(0xff174e40);
 
 class OpenTcm extends StatelessWidget {
   const OpenTcm({super.key});
@@ -16,17 +17,23 @@ class OpenTcm extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     title: 'Open TCM',
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: ink),
-      scaffoldBackgroundColor: const Color(0xfff6f7f2),
-      fontFamilyFallback: const [
-        'Microsoft YaHei',
-        'PingFang SC',
-        'Noto Sans SC',
-      ],
-    ),
+    theme: ThemeData(useMaterial3: true),
+    darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
     home: const Library(),
   );
+}
+
+enum Section {
+  search('高级搜索', Icons.search),
+  formulas('处方库', Icons.menu_book_outlined),
+  herbs('中药库', Icons.grass),
+  study('今日学习', Icons.school_outlined),
+  memory('记忆库', Icons.style_outlined),
+  upload('导入助手', Icons.upload_file);
+
+  const Section(this.title, this.icon);
+  final String title;
+  final IconData icon;
 }
 
 class Library extends StatefulWidget {
@@ -37,110 +44,278 @@ class Library extends StatefulWidget {
 
 class _LibraryState extends State<Library> {
   final repo = Repository();
-  late final AppLifecycleListener lifecycle;
-  bool syncing = false, syncFailed = false, ready = false;
   late final polling = SyncPolling(synchronize);
+  late final AppLifecycleListener lifecycle;
+  var section = Section.search;
+  final visited = {Section.search};
+  int revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    lifecycle = AppLifecycleListener(
+      onResume: polling.resume,
+      onInactive: polling.pause,
+      onPause: polling.pause,
+      onHide: polling.pause,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (mounted && (state == null || state == AppLifecycleState.resumed)) {
+        polling.resume();
+      }
+    });
+  }
+
+  bool _checkDefaults = true;
+  bool _initialized = false;
+
+  Future<void> ensureDefaults() async {
+    if (_initialized || !_checkDefaults) return;
+    _initialized = await StudyStore(repo).initializeClassics();
+    _checkDefaults = false;
+  }
+
   Future<bool> synchronize() async {
-    if (!ready && mounted) {
-      setState(() {
-        syncing = true;
-      });
-    }
     var ok = true;
+    try {
+      await ensureDefaults();
+    } catch (_) {
+      ok = false;
+    }
     try {
       await repo.sync();
     } catch (_) {
       ok = false;
     }
-    if (!mounted) return ok;
-    final changed = repo.takeChanges();
-    if (syncing || syncFailed == ok || changed) {
-      setState(() {
-        syncing = false;
-        syncFailed = !ok;
-      });
-    }
-    if (changed) {
-      await load(reset: true, refresh: true);
+    if (mounted && repo.takeChanges()) {
+      setState(() => revision++);
+      _checkDefaults = true;
+      try {
+        await ensureDefaults();
+      } catch (_) {
+        ok = false;
+      }
     }
     return ok;
   }
 
+  @override
+  void dispose() {
+    polling.pause();
+    lifecycle.dispose();
+    unawaited(repo.close());
+    super.dispose();
+  }
+
+  void select(Section next) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (next == Section.study || next == Section.memory) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => StudyPage(repo, library: next == Section.memory),
+        ),
+      );
+      return;
+    }
+    if (next == Section.upload) {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => ImportPage(repo, polling.run)));
+      return;
+    }
+    setState(() {
+      section = next;
+      visited.add(next);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final home = section == Section.search;
+    return PopScope(
+      canPop: home,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !home) select(Section.search);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          centerTitle: false,
+          leading: home
+              ? null
+              : BackButton(onPressed: () => select(Section.search)),
+          title: Text(section.title),
+          actions: [
+            PopupMenuButton<Section>(
+              tooltip: '菜单',
+              icon: const Icon(Icons.menu),
+              position: PopupMenuPosition.under,
+              onOpened: () => FocusManager.instance.primaryFocus?.unfocus(),
+              onSelected: select,
+              itemBuilder: (context) => [
+                for (final s in Section.values) ...[
+                  if (s == Section.study || s == Section.upload)
+                    const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: s,
+                    child: Row(
+                      children: [
+                        Icon(s.icon),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(s.title)),
+                        const SizedBox(width: 8),
+                        Icon(
+                          section == s ? Icons.check : null,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(width: 4),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: IndexedStack(
+                index: section.index,
+                children: [
+                  for (final s in Section.values.take(3))
+                    if (visited.contains(s))
+                      SearchView(
+                        key: ValueKey(s),
+                        section: s,
+                        repo: repo,
+                        revision: revision,
+                        active: s == section,
+                      )
+                    else
+                      const SizedBox.shrink(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SearchView extends StatefulWidget {
+  const SearchView({
+    super.key,
+    required this.section,
+    required this.repo,
+    required this.revision,
+    required this.active,
+  });
+  final Section section;
+  final Repository repo;
+  final int revision;
+  final bool active;
+  @override
+  State<SearchView> createState() => _SearchViewState();
+}
+
+class _SearchViewState extends State<SearchView> {
   final input = TextEditingController();
   final scroll = ScrollController();
-  Timer? timer;
-  int tab = 0, page = 0, total = 0, version = 0;
-  var catalog = Catalog.prescription;
-  var fields = Catalog.prescription.labels.keys.toSet();
+  final filters = SearchFilters();
+  final hits = <Hit>[];
   List<String> words = [];
-  final docs = <Entry>[];
-  bool loading = false, failed = false, showTop = false;
+  Timer? timer;
+  int page = 0, total = 0, version = 0, revision = 0;
+  bool expanded = false,
+      loading = false,
+      failed = false,
+      ready = false,
+      showTop = false;
+  bool get advanced => widget.section == Section.search;
+  bool get idle => advanced && words.isEmpty;
+  Catalog get catalog =>
+      widget.section == Section.herbs ? Catalog.tmc : Catalog.prescription;
+  String get noun => advanced
+      ? '处方/中药'
+      : catalog == Catalog.tmc
+      ? '中药'
+      : '处方';
+
   @override
   void initState() {
     super.initState();
     scroll.addListener(() {
       final visible = scroll.offset > 600;
       if (visible != showTop) setState(() => showTop = visible);
-      if (scroll.position.extentAfter < 400 &&
+      if (widget.active &&
+          scroll.position.extentAfter < 350 &&
           !loading &&
           !failed &&
-          docs.length < total) {
+          hits.length < total) {
         load();
       }
     });
     load(reset: true);
-    lifecycle = AppLifecycleListener(
-      onResume: polling.resume,
-      onInactive: polling.pause,
-      onHide: polling.pause,
-      onPause: polling.pause,
-    );
-    polling.resume();
+  }
+
+  @override
+  void didUpdateWidget(SearchView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && revision != widget.revision) load(refresh: true);
   }
 
   @override
   void dispose() {
     timer?.cancel();
-    polling.pause();
-    lifecycle.dispose();
-    unawaited(repo.close());
-    input.dispose();
     scroll.dispose();
+    input.dispose();
     super.dispose();
   }
 
-  Future<void> load({bool reset = false, bool refresh = false}) async {
-    final pages = refresh && page > 0 ? page : 1;
-    if (!refresh) timer?.cancel();
+  Future<void> load({
+    bool reset = false,
+    bool refresh = false,
+    bool preserveOffset = false,
+  }) async {
+    revision = widget.revision;
+    if (reset || refresh) version++;
     if (reset) {
-      version++;
-      if (!refresh) docs.clear();
-      page = total = 0;
-      if (!refresh && scroll.hasClients) scroll.jumpTo(0);
+      hits.clear();
+      total = page = 0;
+      if (!preserveOffset && scroll.hasClients && scroll.offset != 0) {
+        scroll.jumpTo(0);
+      }
     }
     final id = version;
     setState(() {
-      loading = true;
+      loading = !idle;
       failed = false;
     });
+    if (idle) return;
+    final pages = refresh && page > 0 ? page : 1;
     try {
-      final result = await repo.search(
-        catalog,
+      final result = await widget.repo.searchCatalogs(
+        advanced ? filters.types : [catalog],
         words,
-        fields.toList(),
-        page + 1,
+        advanced ? filters.fields.toList() : ['name'],
+        advanced ? {...filters.sources} : sourceNames.keys.toSet(),
+        refresh ? 1 : page + 1,
         pages: pages,
       );
       if (!mounted || version != id) return;
       setState(() {
-        if (refresh) docs.clear();
-        docs.addAll(result.docs);
+        if (refresh) hits.clear();
+        hits.addAll(result.hits);
         ready = result.ready;
-        page += pages;
-        total = result.docs.isEmpty ? docs.length : result.total;
+        page = refresh ? pages : page + 1;
+        total = result.hits.isEmpty ? hits.length : result.total;
         loading = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (mounted && version == id) {
         setState(() {
           failed = true;
@@ -150,298 +325,229 @@ class _LibraryState extends State<Library> {
     }
   }
 
-  void submit(String value) {
-    final parts = value.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty);
-    words = tab == 0 ? {...words, ...parts}.toList() : parts.toSet().toList();
-    if (tab == 0) input.clear();
+  void submit({bool live = false}) {
+    timer?.cancel();
+    final terms = input.text
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty);
+    if (!live) FocusScope.of(context).unfocus();
+    if (advanced) {
+      words = {...words, ...terms}.toList();
+      input.clear();
+      expanded = false;
+    } else {
+      words = terms.toSet().toList();
+    }
     load(reset: true);
   }
 
-  void change(int index, Catalog next) {
-    tab = index;
-    catalog = next;
-    fields = index == 0 ? next.labels.keys.toSet() : {'name'};
-    input.clear();
-    words = [];
-    load(reset: true);
-  }
+  Widget get searchBox => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 12, 0),
+    child: Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: input,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => submit(),
+            onChanged: (_) {
+              if (advanced) return;
+              timer?.cancel();
+              timer = Timer(
+                const Duration(milliseconds: 250),
+                () => submit(live: true),
+              );
+            },
+            decoration: InputDecoration(
+              hintText: advanced ? '搜索处方或中药…' : '搜索$noun名称…',
+              hintMaxLines: 1,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: ValueListenableBuilder(
+                valueListenable: input,
+                builder: (context, value, _) =>
+                    value.text.isEmpty && words.isEmpty
+                    ? const SizedBox.shrink()
+                    : IconButton(
+                        tooltip: '清空',
+                        icon: const Icon(Icons.close),
+                        onPressed: () {
+                          timer?.cancel();
+                          input.clear();
+                          words = [];
+                          load(reset: true);
+                        },
+                      ),
+              ),
+              suffixIconConstraints: const BoxConstraints(
+                minWidth: 0,
+                minHeight: 0,
+              ),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 15),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          tooltip: '搜索',
+          icon: const Icon(Icons.search),
+          onPressed: submit,
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
-    final advanced = tab == 0;
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: ink,
-        foregroundColor: Colors.white,
-        title: const Row(
+    final theme = Theme.of(context);
+    return Stack(
+      children: [
+        Column(
           children: [
-            Icon(Icons.spa_outlined),
-            SizedBox(width: 10),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  'Open TCM',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
+            searchBox,
+            Expanded(
+              child: CustomScrollView(
+                controller: scroll,
+                primary: false,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (advanced) ...[
+                            if (words.isNotEmpty)
+                              Wrap(
+                                spacing: 6,
+                                children: [
+                                  for (final word in words)
+                                    InputChip(
+                                      label: Text(word),
+                                      onDeleted: () {
+                                        words.remove(word);
+                                        load(reset: true);
+                                      },
+                                    ),
+                                ],
+                              ),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                foregroundColor:
+                                    theme.brightness == Brightness.light
+                                    ? Colors.blue.shade800
+                                    : Colors.blue.shade200,
+                              ),
+                              onPressed: () {
+                                FocusScope.of(context).unfocus();
+                                setState(() => expanded = !expanded);
+                              },
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text('高级搜索选项'),
+                                  Icon(
+                                    expanded
+                                        ? Icons.expand_less
+                                        : Icons.expand_more,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (expanded)
+                              FilterPanel(
+                                filters: filters,
+                                onChanged: () =>
+                                    load(reset: true, preserveOffset: true),
+                              ),
+                          ],
+                          Padding(
+                            padding: EdgeInsets.only(
+                              top: advanced && !expanded ? 4 : 12,
+                              bottom: 16,
+                            ),
+                            child: Text(
+                              !idle && !ready && hits.isEmpty
+                                  ? ''
+                                  : '共 $total 个$noun',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    sliver: SliverList.builder(
+                      itemCount: hits.length,
+                      itemBuilder: (_, i) => RecordCard(
+                        hits[i],
+                        i + 1,
+                        words,
+                        showType: advanced,
+                        onStudy: () =>
+                            addToStudy(context, widget.repo, hits[i]),
+                      ),
+                    ),
+                  ),
+                  if (hits.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(child: footer()),
+                    )
+                  else
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 24),
+                        child: Center(child: footer()),
+                      ),
+                    ),
+                ],
               ),
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: '导入助手',
-            icon: const Icon(Icons.upload_file),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => ImportPage(repo, polling.run)),
-            ),
-          ),
-          TextButton.icon(
-            onPressed: syncing ? null : polling.run,
-            style: TextButton.styleFrom(
-              foregroundColor: Colors.white,
-              disabledForegroundColor: Colors.white70,
-            ),
-            icon: Icon(syncFailed ? Icons.cloud_off : Icons.sync, size: 18),
-            label: Text(
-              syncing
-                  ? '同步中'
-                  : syncFailed
-                  ? '重试同步'
-                  : '已同步',
-            ),
-          ),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab,
-        onDestinationSelected: (i) {
-          if (i != tab) change(i, i == 2 ? Catalog.tmc : Catalog.prescription);
-        },
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.search), label: '高级搜索'),
-          NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            label: '方剂库',
-          ),
-          NavigationDestination(icon: Icon(Icons.grass), label: '中药库'),
-        ],
-      ),
-      floatingActionButton: showTop
-          ? FloatingActionButton.small(
+        if (showTop)
+          Positioned(
+            right: 16,
+            bottom: 16,
+            child: FloatingActionButton.small(
+              heroTag: null,
               tooltip: '返回顶部',
               onPressed: () => scroll.animateTo(
                 0,
-                duration: const Duration(milliseconds: 350),
+                duration: const Duration(milliseconds: 300),
                 curve: Curves.easeOut,
               ),
               child: const Icon(Icons.arrow_upward),
-            )
-          : null,
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
-          child: ListView.builder(
-            controller: scroll,
-            padding: const EdgeInsets.all(16),
-            itemCount: docs.length + 2,
-            itemBuilder: (context, i) {
-              if (i == 0) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (advanced)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: SegmentedButton<Catalog>(
-                          segments: [
-                            for (final c in Catalog.values)
-                              ButtonSegment(value: c, label: Text(c.title)),
-                          ],
-                          selected: {catalog},
-                          onSelectionChanged: (s) => change(0, s.first),
-                        ),
-                      ),
-                    TextField(
-                      controller: input,
-                      textInputAction: TextInputAction.search,
-                      onSubmitted: submit,
-                      onChanged: (s) {
-                        if (advanced) return;
-                        timer?.cancel();
-                        timer = Timer(
-                          const Duration(milliseconds: 250),
-                          () => submit(s),
-                        );
-                      },
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: Colors.white,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        hintText: advanced
-                            ? '输入关键词，空格分隔'
-                            : '搜索${catalog.title}名称',
-                        prefixIcon: IconButton(
-                          tooltip: '搜索',
-                          icon: const Icon(Icons.search),
-                          onPressed: () => submit(input.text),
-                        ),
-                        suffixIcon: IconButton(
-                          tooltip: '清空',
-                          icon: const Icon(Icons.close),
-                          onPressed: () {
-                            input.clear();
-                            words = [];
-                            load(reset: true);
-                          },
-                        ),
-                      ),
-                    ),
-                    if (advanced) ...[
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          FilterChip(
-                            label: const Text('全部'),
-                            selected: fields.length == catalog.labels.length,
-                            onSelected: (_) {
-                              fields = catalog.labels.keys.toSet();
-                              load(reset: true);
-                            },
-                          ),
-                          for (final f in catalog.labels.entries)
-                            FilterChip(
-                              label: Text(f.value),
-                              selected: fields.contains(f.key),
-                              onSelected: (on) {
-                                if (on) {
-                                  fields.add(f.key);
-                                } else if (fields.length > 1) {
-                                  fields.remove(f.key);
-                                }
-                                load(reset: true);
-                              },
-                            ),
-                        ],
-                      ),
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          for (final word in words)
-                            InputChip(
-                              label: Text(word),
-                              onDeleted: () {
-                                words.remove(word);
-                                load(reset: true);
-                              },
-                            ),
-                        ],
-                      ),
-                    ],
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Text(
-                        '${catalog.title}库    /    共 $total 条',
-                        style: const TextStyle(
-                          color: ink,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              }
-              if (i <= docs.length) {
-                return RecordCard(catalog, docs[i - 1], words);
-              }
-              if (loading) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (failed) {
-                return TextButton(
-                  onPressed: () => load(),
-                  child: const Text('资料加载失败，点击重试'),
-                );
-              }
-              if (docs.length < total) {
-                return TextButton(
-                  onPressed: () => load(),
-                  child: const Text('加载更多'),
-                );
-              }
-              if (!ready && total == 0) {
-                return Center(
-                  child: Text(syncing ? '正在同步数据库…' : '尚未完成首次同步，请联网后重试'),
-                );
-              }
-              return Center(
-                child: Text(total == 0 ? '未找到结果，请调整关键词或搜索范围' : '已显示全部资料'),
-              );
-            },
+            ),
           ),
-        ),
-      ),
+      ],
     );
   }
-}
 
-class RecordCard extends StatelessWidget {
-  const RecordCard(this.catalog, this.row, this.words, {super.key});
-  final Catalog catalog;
-  final Entry row;
-  final List<String> words;
-  Widget highlight(String value, {bool title = false}) {
-    final style = TextStyle(
-      fontSize: title ? 20 : 15,
-      height: 1.6,
-      fontWeight: title ? FontWeight.bold : FontWeight.normal,
-      color: title ? ink : const Color(0xff313d38),
-    );
-    if (words.isEmpty) return Text(value, style: style);
-    final spans = <TextSpan>[];
-    var start = 0;
-    for (final m in RegExp(
-      words.map(RegExp.escape).join('|'),
-      caseSensitive: false,
-    ).allMatches(value)) {
-      spans.add(TextSpan(text: value.substring(start, m.start)));
-      spans.add(
-        TextSpan(
-          text: m[0],
-          style: const TextStyle(backgroundColor: Color(0xffffe6a5)),
-        ),
+  Widget footer() {
+    if (loading) return const CircularProgressIndicator();
+    if (failed) {
+      return TextButton(
+        onPressed: () => load(),
+        child: const Text('资料加载失败，点击重试'),
       );
-      start = m.end;
     }
-    spans.add(TextSpan(text: value.substring(start)));
-    return Text.rich(TextSpan(style: style, children: spans));
+    if (hits.length < total) {
+      return TextButton(onPressed: () => load(), child: const Text('加载更多'));
+    }
+    if (!idle && !ready && hits.isEmpty) return const Text('首次使用请保持网络连接');
+    return Text(hits.isEmpty ? '没有找到相关结果' : '已显示全部资料');
   }
-
-  @override
-  Widget build(BuildContext context) => Card(
-    color: Colors.white,
-    elevation: 0,
-    margin: const EdgeInsets.only(bottom: 12),
-    child: Padding(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          highlight(row['name'] ?? '未命名', title: true),
-          for (final f in catalog.labels.entries.skip(1))
-            if ((row[f.key] ?? '').toString().isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text(
-                f.value,
-                style: const TextStyle(fontSize: 13, color: Color(0xff57776b)),
-              ),
-              highlight(row[f.key].toString()),
-            ],
-        ],
-      ),
-    ),
-  );
 }

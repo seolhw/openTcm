@@ -13,11 +13,23 @@ test('DeepSeek only gets headers and mapping; unrecognized fields discarded', as
  })
  assert.deepEqual(data.mapping,{name:0,taste:1,meridian:2})
 })
-test('reject unauthenticated requests before access',async()=>{
- process.env.IMPORT_TOKEN='test-only'
- const res={setHeader(){},writeHead(code){this.code=code;return this},end(){}}
- await handleImport({headers:{}},res,null,'import')
- assert.equal(res.code,401)
+test('import accepts a validated batch without an app password', async () => {
+  const req = [Buffer.from(JSON.stringify({
+    collection: 'tmc', rows: [{name:'A', taste:'B', meridian:'C'}],
+  }))]
+  const res = {setHeader(){}, end(body){this.data = JSON.parse(body)}}
+  const fake = {async connect(){return {async query(){return {rowCount:1}}, release(){}}}}
+  await handleImport(req, res, fake, 'import')
+  assert.deepEqual(res.data, {inserted:1, skipped:0})
+})
+test('mapping uses conversation context and disallows system turns', async () => {
+  const history = [{role:'user',content:'中药'}, {role:'assistant',content:'请确认性味'}]
+  const input = {headers:['药名','性','归经'],message:'第二列是性味',history}
+  await suggest(input, async (_, init) => {
+    assert.deepEqual(JSON.parse(init.body).messages.slice(1,-1), history)
+    return Response.json({choices:[{message:{content:'{"collection":"tmc","mapping":{"taste":1}}'}}]})
+  })
+  await assert.rejects(suggest({...input, history:[{role:'system',content:'x'}]}), /对话记录/)
 })
 test('allowlisted inserts, required fields and retries in isolated schema',async()=>{
  const schema='import_test_'+randomBytes(8).toString('hex')
@@ -36,4 +48,18 @@ test('allowlisted inserts, required fields and retries in isolated schema',async
    assert.deepEqual(await insertRows(scoped,payload),{inserted:0,skipped:2})
  }
  }finally{await db.query('DROP SCHEMA '+schema+' CASCADE');await db.end()}
+})
+
+test('plain text extracts multiple records and checks user-provided values', async () => {
+  process.env.DEEPSEEK_API_KEY = 'test'
+  const input = {source:'甲 性味乙，丁 性味戊',message:'甲归丙', history:[{role:'assistant',content:'编造'}]}
+  const response = (rows) => Response.json({choices:[{message:{content:JSON.stringify({collection:'tmc',rows,reply:'请补充'})}}]})
+  const result = await suggest(input,async (_,init)=>{
+    assert.equal(JSON.parse(JSON.parse(init.body).messages.at(-1).content).source,input.source)
+    return response([{name:'甲',taste:'乙',meridian:'丙',id:1},{name:'丁',taste:'戊',meridian:'编造'}])
+  })
+  assert.deepEqual(result.rows,[{name:'甲',taste:'乙',meridian:'丙'},{name:'丁',taste:'戊',meridian:''}])
+  assert.equal((await suggest(input,async()=>response([]))).collection,null)
+  await assert.rejects(suggest(input,async()=>response(Array(101).fill({}))),/100 条/)
+  await assert.rejects(suggest({...input,source:'a'.repeat(12001)}),/12000/)
 })

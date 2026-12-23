@@ -1,0 +1,4 @@
+# IndexedDB is scoped to the origin, including the development port.
+server:
+  host: localhost
+  port: 8186

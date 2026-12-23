@@ -1,0 +1,6 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/open_tcm_jade" />
+    <foreground>
+        <inset android:drawable="@drawable/open_tcm" android:inset="13%" />
+    </foreground>
+</adaptive-icon>

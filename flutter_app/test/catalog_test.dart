@@ -42,6 +42,7 @@ void main() {
       final repo = Repository(
         appBaseUrl: 'https://example.org/',
         client: MockClient((req) async {
+          expect(req.headers.containsKey("Authorization"), isFalse);
           paths.add(req.url.toString());
           return http.Response('{}', 200);
         }),
@@ -49,8 +50,8 @@ void main() {
       );
       addTearDown(repo.close);
       await expectLater(repo.sync(), throwsA(anything));
-      await repo.postImport('map', 'test', {});
-      await repo.postImport('import', 'test', {});
+      await repo.postImport('map', {});
+      await repo.postImport('import', {});
       expect(paths, [
         'https://example.org/sync/status',
         'https://example.org/sync/map',
