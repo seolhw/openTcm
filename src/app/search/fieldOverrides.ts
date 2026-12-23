@@ -62,6 +62,10 @@ export const searchFields: Field[] = [
         label: '经方一百首',
         value: '2',
       },
+      {
+        label: '用户自建',
+        value: '3',
+      },
     ],
   },
 ]

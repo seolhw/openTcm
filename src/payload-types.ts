@@ -179,7 +179,8 @@ export interface Prescription {
     };
     [k: string]: unknown;
   } | null;
-  source?: ('1' | '2') | null;
+  userSource?: string | null;
+  source?: ('1' | '2' | '3') | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -192,7 +193,8 @@ export interface Tmc {
   name: string;
   taste: string;
   meridian: string;
-  source?: ('1' | '2') | null;
+  userSource?: string | null;
+  source?: ('1' | '2' | '3') | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -221,7 +223,7 @@ export interface Search {
   effect?: string | null;
   taste?: string | null;
   meridian?: string | null;
-  source?: ('1' | '2') | null;
+  source?: ('1' | '2' | '3') | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -328,6 +330,7 @@ export interface PrescriptionSelect<T extends boolean = true> {
   mainIndication?: T;
   effect?: T;
   detailed?: T;
+  userSource?: T;
   source?: T;
   updatedAt?: T;
   createdAt?: T;
@@ -340,6 +343,7 @@ export interface TmcSelect<T extends boolean = true> {
   name?: T;
   taste?: T;
   meridian?: T;
+  userSource?: T;
   source?: T;
   updatedAt?: T;
   createdAt?: T;

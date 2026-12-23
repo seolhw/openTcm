@@ -32,6 +32,7 @@ void main() {
                     'taste': requests.length == 1 ? 1 : 3,
                     'meridian': 2,
                   },
+                  'supportsUserSource': true,
                   'reply': '请核对中药字段',
                 }),
               ),
@@ -88,6 +89,7 @@ void main() {
       await tap(find.text('确认上传'));
       expect(requests.last['rows'].single['taste'], 'C');
       expect(requests.last['collection'], 'tmc');
+      expect(requests.last['rows'].single['userSource'], '用户自建');
       await tap(find.textContaining('继续上传已确认'));
       expect(requests.length, 4);
       expect(requests[2], requests[3]);
@@ -118,6 +120,7 @@ void main() {
           final response = switch (calls.length) {
             1 || 2 => {
               'collection': 'tmc',
+              'supportsUserSource': true,
               'reply': '核对归经',
               'rows': [
                 {
@@ -129,10 +132,16 @@ void main() {
             },
             3 => {
               'collection': 'prescription',
+              'supportsUserSource': true,
               'reply': '核对方剂',
               'rows': [
                 for (final n in ['A', 'B'])
-                  {'name': n, 'composition': 'C', 'mainIndication': 'D'},
+                  {
+                    'name': n,
+                    'composition': 'C',
+                    'mainIndication': 'D',
+                    if (n == 'A') 'userSource': '讲义甲',
+                  },
               ],
             },
             _ => {'inserted': 2, 'skipped': 0},
@@ -174,10 +183,13 @@ void main() {
       expect(calls.last['history'], isEmpty);
       expect(calls.last['source'], 'A C D 和 B C D');
       expect(find.textContaining('识别到 2 条'), findsOneWidget);
+      expect(find.textContaining('有 1 条未提供用户来源'), findsOneWidget);
       await tap(find.text('确认上传'));
       expect(calls.length, 4);
       expect(calls.last['collection'], 'prescription');
       expect(calls.last['rows'].length, 2);
+      expect(calls.last['rows'][0]['userSource'], '讲义甲');
+      expect(calls.last['rows'][1]['userSource'], '用户自建');
     },
   );
 }

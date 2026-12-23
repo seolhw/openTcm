@@ -156,7 +156,10 @@ class RecordCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final row = hit.row;
-    final source = sourceNames[row['source']?.toString()] ?? '未标注';
+    final custom = (row['userSource'] as String? ?? '').trim();
+    final source = row['source']?.toString() == '3' && custom.isNotEmpty
+        ? custom
+        : sourceNames[row['source']?.toString()] ?? '未标注';
     final pattern = words.isEmpty
         ? null
         : RegExp(words.map(RegExp.escape).join('|'), caseSensitive: false);

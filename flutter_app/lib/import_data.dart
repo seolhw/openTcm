@@ -5,6 +5,10 @@ import 'package:csv/csv.dart';
 
 import 'catalog.dart';
 
+extension ImportFields on Catalog {
+  Map<String, String> get importLabels => {...labels, 'userSource': '用户来源'};
+}
+
 class CsvData {
   final List<String> headers;
   final List<List<String>> records;
@@ -30,7 +34,7 @@ class CsvData {
   }
 
   Preview convert(Catalog c, Map<String, int> mapping) {
-    final keys = c.labels.keys;
+    final keys = c.importLabels.keys;
     if (keys.take(3).any((k) => !mapping.containsKey(k))) {
       throw const FormatException('请先匹配所有必填列');
     }

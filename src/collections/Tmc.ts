@@ -7,7 +7,7 @@ export const Tmc: CollectionConfig = {
     create: () => true,
     read: () => true,
     update: () => true,
-    delete: () => true,
+    delete: ({ req }) => Boolean(req.user),
   },
   fields: [
     {
@@ -27,7 +27,13 @@ export const Tmc: CollectionConfig = {
       required: true,
     },
     {
+      name: 'userSource',
+      label: '用户来源',
+      type: 'text',
+    },
+    {
       name: 'source', // 数据库来源
+      defaultValue: '3',
       type: 'select',
       required: false,
       options: [
@@ -38,6 +44,10 @@ export const Tmc: CollectionConfig = {
         {
           label: '经方一百首',
           value: '2',
+        },
+        {
+          label: '用户自建',
+          value: '3',
         },
       ],
     },

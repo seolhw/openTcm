@@ -9,6 +9,12 @@ import * as migration_20250316_150050 from './20250316_150050';
 import * as migration_20250316_192426 from './20250316_192426';
 import * as migration_20250317_151918 from './20250317_151918';
 
+import * as migration_20261223_110000_user_source from './20261223_110000_user_source';
+
+import * as migration_20261223_110001_user_source_defaults from './20261223_110001_user_source_defaults';
+
+import * as migration_20261223_112000_custom_source from './20261223_112000_custom_source';
+
 export const migrations = [
   {
     up: migration_20250124_123929_init.up,
@@ -60,4 +66,7 @@ export const migrations = [
     down: migration_20250317_151918.down,
     name: '20250317_151918'
   },
+  { up: migration_20261223_110000_user_source.up, down: migration_20261223_110000_user_source.down, name: '20261223_110000_user_source' },
+  { up: migration_20261223_110001_user_source_defaults.up, down: migration_20261223_110001_user_source_defaults.down, name: '20261223_110001_user_source_defaults' },
+  { up: migration_20261223_112000_custom_source.up, down: migration_20261223_112000_custom_source.down, name: '20261223_112000_custom_source' },
 ];

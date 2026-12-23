@@ -65,11 +65,13 @@ class _ImportPageState extends State<ImportPage> {
   final chat = <(bool, String)>[
     (
       false,
-      '你好，我是导入助手。你可以直接粘贴一条或多条资料，也可以发送 TXT 或 CSV 文件。每次请只发中药或方剂中的一类。\n\n中药请提供名称、性味、归经。方剂请提供名称、药物组成、主治，也可以附上功效。格式不限，多条建议分行。\n\n我会整理字段，缺少信息时会向你提问。你可以继续修改，点击「确认上传」后才会写入。\n\n纯文本和对话会发给 DeepSeek，请勿包含个人隐私。每批最多 12000 字、100 条。CSV 只发送表头和说明。',
+      '你好，我是导入助手。你可以直接粘贴一条或多条资料，也可以发送 TXT 或 CSV 文件。每次请只发中药或方剂中的一类。也可以发送“删除 青云草”，查找并删除自建资料。\n\n中药请提供名称、性味、归经。方剂请提供名称、药物组成、主治，也可以附上功效。可注明用户来源，例如“来源：内部讲义”，未提供时默认标为“用户自建”。多条建议分行。\n\n我会整理字段，缺少信息时会向你提问。你可以继续修改，点击「确认上传」后才会写入。\n\n纯文本和对话会发给 DeepSeek，请勿包含个人隐私。每批最多 12000 字、100 条。CSV 只发送表头和说明。',
     ),
   ];
   final history = <Entry>[];
   Attachment? draft, active;
+  String batchSource = '';
+  bool supportsSource = false;
   List<Entry> extracted = [];
   Catalog? type;
   Map<String, int> mapping = {};
@@ -131,11 +133,141 @@ class _ImportPageState extends State<ImportPage> {
     type = null;
     mapping = {};
     extracted = [];
+    batchSource = '';
+    supportsSource = false;
     history.clear();
+  }
+
+  final candidates = <Hit>[];
+  String deletionQuery = '';
+  int deletionPage = 0;
+  bool moreMatches = false;
+
+  static final deleteCommand = RegExp(
+    r'^(?:请)?(?:帮我)?(?:删除|删掉|移除)[：:\s]*(.*)$',
+    dotAll: true,
+  );
+
+  Future<void> lookupDeletion(String text, {bool more = false}) async {
+    if (!more) {
+      message.clear();
+      candidates.clear();
+      moreMatches = false;
+      deletionPage = 0;
+      deletionQuery = deleteCommand.firstMatch(text)!.group(1)!.trim();
+      chat.add((true, text));
+      if (active != null || draft != null) {
+        chat.add((false, '请先结束当前导入或移除附件，再单独发送删除请求。'));
+        return;
+      }
+    }
+    final found = await widget.repo.searchCatalogs(
+      Catalog.values,
+      deletionQuery.isEmpty ? [] : [deletionQuery],
+      ['name', 'userSource'],
+      {'3'},
+      deletionPage + 1,
+    );
+    deletionPage++;
+    candidates.addAll(found.hits);
+    moreMatches = found.hits.isNotEmpty && candidates.length < found.total;
+    if (!more) {
+      chat.add((
+        false,
+        found.total == 0
+            ? '没有找到匹配的自建资料。可发送“删除 名称”或“删除 来源”重新查询。'
+            : '找到 ${found.total} 条自建资料。请选择一条核对，确认后才会从共享数据库删除。',
+      ));
+    }
+  }
+
+  String description(Hit h) {
+    final source = (h.row['userSource'] as String? ?? '').trim();
+    return '${h.catalog.title} · ${h.row["name"]} #${h.row["id"]}\n来源　${source.isEmpty ? "用户自建" : source}';
+  }
+
+  Future<void> confirmRemoval(Hit h) async {
+    String email = '', password = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('确认删除共享资料？'),
+          scrollable: true,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(description(h), style: Theme.of(ctx).textTheme.titleMedium),
+              for (final f in h.catalog.labels.entries.skip(1))
+                if ((h.row[f.key] ?? '') != '')
+                  Text('${f.value}　${h.row[f.key]}'),
+              const SizedBox(height: 16),
+              Text(
+                '所有设备同步后都会移除这条记录，无法撤销。请使用后台账号确认。',
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+              ),
+              TextField(
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: '后台邮箱'),
+                onChanged: (v) => update(() => email = v.trim()),
+              ),
+              TextField(
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(labelText: '后台密码'),
+                onChanged: (v) => update(() => password = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+              ),
+              onPressed: email.isEmpty || password.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: const Text('确认删除'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await run('正在删除', () async {
+      try {
+        await widget.repo.deleteImported(h, email, password);
+        candidates.clear();
+        moreMatches = false;
+        chat.add((
+          false,
+          '已从共享数据库删除「${h.row["name"]}」#${h.row["id"]}。各设备将在同步后移除该记录。',
+        ));
+      } on FormatException {
+        rethrow;
+      } catch (_) {
+        chat.add((false, '未收到删除结果，请稍后重新查询。'));
+      } finally {
+        password = '';
+        if (mounted) await widget.refresh();
+      }
+    });
   }
 
   Future<void> send() async {
     final text = message.text.trim();
+    if (deleteCommand.hasMatch(text)) {
+      await lookupDeletion(text);
+      return;
+    }
+    candidates.clear();
+    moreMatches = false;
     final pasted = draft == null && active == null;
     if (pasted && text.length > 12000) {
       throw const FormatException('纯文本最多 12000 字，请分批发送。');
@@ -170,10 +302,13 @@ class _ImportPageState extends State<ImportPage> {
       if (type != null)
         'previous': {
           'collection': type!.name,
+          if (batchSource.isNotEmpty) 'userSource': batchSource,
           if (current.source != null) 'rows': extracted else 'mapping': mapping,
         },
     });
     if (!mounted) return;
+    supportsSource = result['supportsUserSource'] == true;
+    batchSource = (result['userSource'] as String? ?? '').trim();
     final reply = result['reply'] as String;
     history.addAll([
       {'role': 'user', 'content': prompt},
@@ -199,15 +334,46 @@ class _ImportPageState extends State<ImportPage> {
     );
   }
 
+  void applySources(Preview result, List<String> lines) {
+    var defaults = 0;
+    final labels = <String>{};
+    for (final row in result.rows) {
+      var value = (row['userSource'] as String? ?? '').trim();
+      if (value.isEmpty) value = batchSource;
+      if (value.isEmpty) {
+        defaults++;
+        value = '用户自建';
+      }
+      row['userSource'] = value;
+      labels.add(value);
+    }
+    if (labels.isNotEmpty) {
+      lines.add(
+        '用户来源　${labels.take(3).join("、")}${labels.length > 3 ? " 等" : ""}',
+      );
+    }
+    if (defaults > 0) {
+      lines.add('有 $defaults 条未提供用户来源，将标注为「用户自建」。如需修改，请在确认前告诉我。');
+    }
+    if (!supportsSource) {
+      lines.add('当前服务器尚未支持用户来源，请更新服务后重新分析，以免丢失出处。');
+      return;
+    }
+    preview = result;
+  }
+
   void reviewText(Catalog target, List<Entry> rows, String reply) {
     extracted = rows;
     type = target;
-    final keys = target.labels.keys.toList();
+    final keys = target.importLabels.keys.toList();
     final missing = <String>[];
     final lines = [reply, '\n${target.title}库 · 识别到 ${rows.length} 条'];
     for (final (i, row) in rows.indexed) {
       final absent = keys.where(
-        (k) => k != 'effect' && (row[k] as String? ?? '').trim().isEmpty,
+        (k) =>
+            k != 'userSource' &&
+            k != 'effect' &&
+            (row[k] as String? ?? '').trim().isEmpty,
       );
       if (absent.isNotEmpty) {
         missing.add(
@@ -216,7 +382,7 @@ class _ImportPageState extends State<ImportPage> {
       }
       if (i < 3) {
         lines.add(
-          '\n${i + 1}. ${keys.where((k) => k != "effect" || (row[k] ?? "") != "").map((k) => "${target.labels[k]}　${(row[k] ?? "") == "" ? "待补充" : row[k]}").join("\n")}',
+          '\n${i + 1}. ${keys.where((k) => k != "effect" || (row[k] ?? "") != "").map((k) => "${target.importLabels[k]}　${(row[k] ?? "").toString().trim().isEmpty ? (k == "userSource" ? "用户自建" : "待补充") : row[k]}").join("\n")}',
         );
       }
     }
@@ -234,7 +400,7 @@ class _ImportPageState extends State<ImportPage> {
       if (p.errors.isNotEmpty || p.rows.isEmpty) {
         throw const FormatException('记录格式有误，请补充原文。');
       }
-      preview = p;
+      applySources(p, lines);
       lines.add(
         '\n可上传 ${p.rows.length} 条，重复 ${p.duplicates} 条。请预览全部记录，核对名称、剂量和字段，有误可直接告诉我。',
       );
@@ -254,14 +420,18 @@ class _ImportPageState extends State<ImportPage> {
     final lines = [
       reply,
       '\n导入到${target.title}库',
-      for (final field in target.labels.entries)
-        '${field.value}　←　${fields[field.key] == null ? (field.key == "effect" ? "不导入（可选）" : "待确认") : "${fields[field.key]! + 1}. ${data.headers[fields[field.key]!]}"}',
+      for (final field in target.importLabels.entries)
+        '${field.value}　←　${fields[field.key] == null ? (field.key == "userSource"
+                  ? (batchSource.isEmpty ? "用户自建" : batchSource)
+                  : field.key == "effect"
+                  ? "不导入（可选）"
+                  : "待确认") : "${fields[field.key]! + 1}. ${data.headers[fields[field.key]!]}"}',
     ];
     try {
       final p = data.records.length < 100
           ? data.convert(target, fields)
           : await compute(_convert, (data, target, fields));
-      preview = p;
+      applySources(p, lines);
       lines.add(
         '\n可上传 ${p.rows.length} 条，文件内重复 ${p.duplicates} 条，无效 ${p.errors.length} 条。',
       );
@@ -312,7 +482,7 @@ class _ImportPageState extends State<ImportPage> {
 
   void showRows() {
     final rows = preview!.rows;
-    final labels = type!.labels;
+    final labels = type!.importLabels;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -361,7 +531,7 @@ class _ImportPageState extends State<ImportPage> {
                     fields.clear();
                   }),
                 ),
-                for (final field in target.labels.entries)
+                for (final field in target.importLabels.entries)
                   DropdownButtonFormField<int>(
                     key: ValueKey((target, field.key)),
                     decoration: InputDecoration(labelText: field.value),
@@ -505,7 +675,40 @@ class _ImportPageState extends State<ImportPage> {
                             onPressed: () => run('正在上传', push),
                             child: Text('继续上传已确认的 $pending 个批次'),
                           )
-                        else if (active != null && draft == null)
+                        else if (candidates.isNotEmpty && draft == null) ...[
+                          for (final h in candidates)
+                            Card.outlined(
+                              child: ListTile(
+                                title: Text(description(h)),
+                                subtitle: Text(
+                                  h.row[h.catalog == Catalog.tmc
+                                          ? 'taste'
+                                          : 'composition'] ??
+                                      '',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => confirmRemoval(h),
+                              ),
+                            ),
+                          if (moreMatches)
+                            TextButton(
+                              onPressed: () => run(
+                                '正在查找',
+                                () => lookupDeletion('', more: true),
+                              ),
+                              child: const Text('查看更多'),
+                            ),
+                          TextButton(
+                            onPressed: () => setState(() {
+                              candidates.clear();
+                              moreMatches = false;
+                              chat.add((false, '已取消删除。'));
+                            }),
+                            child: const Text('取消删除'),
+                          ),
+                        ] else if (active != null && draft == null)
                           Wrap(
                             spacing: 8,
                             runSpacing: 6,
@@ -531,7 +734,12 @@ class _ImportPageState extends State<ImportPage> {
                                 ),
                               ] else if (preview == null)
                                 TextButton(
-                                  onPressed: () => run('正在分析字段', send),
+                                  onPressed: () => run(
+                                    deleteCommand.hasMatch(message.text.trim())
+                                        ? '正在查找'
+                                        : '正在分析字段',
+                                    send,
+                                  ),
                                   child: const Text('重新分析'),
                                 ),
                             ],
@@ -597,18 +805,51 @@ class _ImportPageState extends State<ImportPage> {
                                         : '更换文件',
                                   ),
                                 ),
+                                if (active == null && draft == null)
+                                  IconButton(
+                                    tooltip: '查找自建资料并删除',
+                                    onPressed: busy || pending > 0
+                                        ? null
+                                        : () {
+                                            final query = message.text.trim();
+                                            if (!deleteCommand.hasMatch(
+                                              query,
+                                            )) {
+                                              message.value = TextEditingValue(
+                                                text: '删除 $query',
+                                                selection:
+                                                    TextSelection.collapsed(
+                                                      offset: 3 + query.length,
+                                                    ),
+                                              );
+                                            }
+                                          },
+                                    icon: const Icon(Icons.delete_outline),
+                                  ),
                                 const Spacer(),
                                 ValueListenableBuilder(
                                   valueListenable: message,
                                   builder: (_, value, _) => IconButton.filled(
-                                    tooltip: '发送给 DeepSeek',
+                                    tooltip:
+                                        deleteCommand.hasMatch(
+                                          value.text.trim(),
+                                        )
+                                        ? '查找自建资料'
+                                        : '发送给 DeepSeek',
                                     onPressed:
                                         busy ||
                                             pending > 0 ||
                                             (draft == null &&
                                                 value.text.trim().isEmpty)
                                         ? null
-                                        : () => run('正在分析字段', send),
+                                        : () => run(
+                                            deleteCommand.hasMatch(
+                                                  message.text.trim(),
+                                                )
+                                                ? '正在查找'
+                                                : '正在分析字段',
+                                            send,
+                                          ),
                                     icon: const Icon(Icons.arrow_upward),
                                   ),
                                 ),

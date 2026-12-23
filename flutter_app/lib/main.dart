@@ -16,7 +16,7 @@ class OpenTcm extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    title: 'Open TCM',
+    title: '开源中医助手',
     theme: ThemeData(useMaterial3: true),
     darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
     home: const Library(),
@@ -37,13 +37,23 @@ enum Section {
 }
 
 class Library extends StatefulWidget {
-  const Library({super.key});
+  const Library({super.key, this.repository});
+  final Repository? repository;
   @override
   State<Library> createState() => _LibraryState();
 }
 
 class _LibraryState extends State<Library> {
-  final repo = Repository();
+  late final repo = widget.repository ?? Repository();
+  bool? firstSync;
+  bool interrupted = false;
+  String progress = '';
+
+  void reportProgress(Catalog catalog, int count) {
+    if (!mounted || firstSync != true) return;
+    setState(() => progress = '${catalog.title}已保存 $count 条');
+  }
+
   late final polling = SyncPolling(synchronize);
   late final AppLifecycleListener lifecycle;
   var section = Section.search;
@@ -76,7 +86,30 @@ class _LibraryState extends State<Library> {
     _checkDefaults = false;
   }
 
+  Future<bool> checkLocalData({required bool afterSync}) async {
+    if (firstSync == false) return true;
+    bool ready;
+    try {
+      ready = await repo.hasLocalCatalogs();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          firstSync = true;
+          interrupted = true;
+        });
+      }
+      return false;
+    }
+    if (!mounted) return false;
+    setState(() {
+      firstSync = !ready;
+      interrupted = afterSync && !ready;
+    });
+    return !afterSync || ready;
+  }
+
   Future<bool> synchronize() async {
+    if (!await checkLocalData(afterSync: false)) return false;
     var ok = true;
     try {
       await ensureDefaults();
@@ -84,10 +117,11 @@ class _LibraryState extends State<Library> {
       ok = false;
     }
     try {
-      await repo.sync();
+      await repo.sync(onProgress: firstSync == true ? reportProgress : null);
     } catch (_) {
       ok = false;
     }
+    if (!await checkLocalData(afterSync: true)) ok = false;
     if (mounted && repo.takeChanges()) {
       setState(() => revision++);
       _checkDefaults = true;
@@ -132,6 +166,70 @@ class _LibraryState extends State<Library> {
 
   @override
   Widget build(BuildContext context) {
+    if (firstSync == null) return const Scaffold();
+    if (firstSync == true) {
+      final theme = Theme.of(context);
+      return Scaffold(
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            const ModalBarrier(dismissible: false, color: Colors.black38),
+            SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: Card(
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (interrupted)
+                              Icon(
+                                Icons.cloud_off_outlined,
+                                size: 36,
+                                color: theme.colorScheme.primary,
+                              )
+                            else
+                              const CircularProgressIndicator(),
+                            const SizedBox(height: 20),
+                            Text(
+                              interrupted ? '首次同步暂时中断' : '正在进行数据库同步',
+                              style: theme.textTheme.titleMedium,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              interrupted
+                                  ? '请检查网络连接，应用会自动重试并继续下载。'
+                                  : '首次使用需要联网下载资料，完成后即可离线查询。',
+                              style: theme.textTheme.bodyMedium,
+                              textAlign: TextAlign.center,
+                            ),
+                            if (progress.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              Text(
+                                progress,
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final home = section == Section.search;
     return PopScope(
       canPop: home,
@@ -547,7 +645,6 @@ class _SearchViewState extends State<SearchView> {
     if (hits.length < total) {
       return TextButton(onPressed: () => load(), child: const Text('加载更多'));
     }
-    if (!idle && !ready && hits.isEmpty) return const Text('首次使用请保持网络连接');
     return Text(hits.isEmpty ? '没有找到相关结果' : '已显示全部资料');
   }
 }

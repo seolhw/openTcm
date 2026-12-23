@@ -1,6 +1,6 @@
 const columns = {
-  prescription: 'b.id,b.name,b.composition,b.main_indication AS "mainIndication",b.effect,b.detailed,b.source',
-  tmc: 'b.id,b.name,b.taste,b.meridian,b.source',
+  prescription: 'b.id,b.name,b.composition,b.main_indication AS "mainIndication",b.effect,b.detailed,b.source,b.user_source AS "userSource"',
+  tmc: 'b.id,b.name,b.taste,b.meridian,b.source,b.user_source AS "userSource"',
 }
 export async function status(db) {
   const {rows} = await db.query('SELECT collection,epoch,version,floor FROM open_tcm_sync.sync_versions')

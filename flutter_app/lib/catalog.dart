@@ -11,7 +11,7 @@ typedef Entry = Map<String, dynamic>;
 typedef Results = ({List<Entry> docs, int total, bool ready});
 typedef Hit = ({Catalog catalog, Entry row});
 typedef SearchPage = ({List<Hit> hits, int total, bool ready});
-const sourceNames = {'1': '初始数据库', '2': '经方100首'};
+const sourceNames = {'1': '初始数据库', '2': '经方100首', '3': '用户自建'};
 
 enum Catalog {
   prescription('方剂', {
@@ -111,10 +111,26 @@ class Repository {
     return [for (final r in rows) (catalog: catalog, row: r.value)];
   }
 
+  Future<bool> hasLocalCatalogs() async {
+    final database = await db;
+    return database.transaction((txn) async {
+      if (await StoreRef<String, String>('meta')
+          .record('version')
+          .exists(txn)) {
+        return true;
+      }
+      for (final c in Catalog.values) {
+        if (!await _meta.record(c.name).exists(txn)) return false;
+      }
+      return true;
+    });
+  }
+
   Future<bool>? _active;
-  Future<bool> sync() => _active ??= _pull().whenComplete(() {
-    _active = null;
-  });
+  Future<bool> sync({void Function(Catalog, int)? onProgress}) =>
+      _active ??= _pull(onProgress).whenComplete(() {
+        _active = null;
+      });
   bool _dirty = false;
   bool takeChanges() {
     final result = _dirty;
@@ -135,7 +151,7 @@ class Repository {
         : decodePage(response.bodyBytes);
   }
 
-  Future<bool> _pull() async {
+  Future<bool> _pull(void Function(Catalog, int)? onProgress) async {
     final database = await db;
     final status = await _get('status');
     var changed = false;
@@ -207,6 +223,7 @@ class Repository {
         final active = local?['slot'] == true;
         final slot = full ? !active : active;
         final next = {'epoch': epoch, 'version': baseline, 'slot': slot};
+        int? committed;
         await database.transaction((txn) async {
           if (!mapEquals(await meta.get(txn), local) ||
               (full && !mapEquals(await progress.get(txn), saved))) {
@@ -224,6 +241,7 @@ class Repository {
           if (deleted.isNotEmpty) {
             await store.records(deleted).delete(txn);
           }
+          if (full && onProgress != null) committed = await dest.count(txn);
           if (full && more) {
             await progress.put(txn, {...next, 'after': last});
             return;
@@ -235,6 +253,7 @@ class Repository {
           }
           await meta.put(txn, next);
         });
+        if (committed != null) onProgress!(c, committed!);
         if (full && more) {
           continue;
         }
@@ -265,6 +284,55 @@ class Repository {
       throw FormatException(result['error'] ?? '导入失败');
     }
     return result;
+  }
+
+  Future<void> deleteImported(Hit hit, String email, String password) async {
+    final row = hit.row;
+    if (row['source']?.toString() != '3' || row['updatedAt'] == null) {
+      throw const FormatException('只能删除已同步的用户自建资料');
+    }
+    final login = await _client
+        .post(
+          Uri.parse(url).resolve('/api/users/login'),
+          headers: {'Content-Type': 'application/json'},
+          body: utf8.encode(jsonEncode({'email': email, 'password': password})),
+        )
+        .timeout(const Duration(seconds: 20));
+    if (login.statusCode != 200) {
+      throw const FormatException('后台登录失败，请检查账号，稍后重试。');
+    }
+    final token = decodePage(login.bodyBytes)['token'];
+    if (token is! String || token.isEmpty) {
+      throw const FormatException('未取得登录凭证，未执行删除。');
+    }
+    final response = await _client
+        .post(
+          Uri.parse('$url/delete'),
+          headers: {
+            'Authorization': 'JWT $token',
+            'Content-Type': 'application/json',
+          },
+          body: utf8.encode(
+            jsonEncode({
+              'collection': hit.catalog.name,
+              'id': row['id'],
+              'name': row['name'],
+              'updatedAt': row['updatedAt'],
+              'confirmed': true,
+            }),
+          ),
+        )
+        .timeout(const Duration(seconds: 30));
+    if ([404, 405].contains(response.statusCode)) {
+      throw const FormatException('当前服务器尚未启用删除接口');
+    }
+    final result = decodePage(response.bodyBytes);
+    if (response.statusCode != 200 ||
+        result['deleted'] != true ||
+        result['id'] != row['id'] ||
+        result['collection'] != hit.catalog.name) {
+      throw FormatException(result['error'] ?? '删除结果未知，请重新查询。');
+    }
   }
 
   Future<int> pendingCount() async => _outbox.count(await db);

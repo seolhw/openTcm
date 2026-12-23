@@ -8,7 +8,7 @@ export const Prescription: CollectionConfig = {
     create: () => true,
     read: () => true,
     update: () => true,
-    delete: () => true,
+    delete: ({ req }) => Boolean(req.user),
   },
   admin: {
     useAsTitle: 'name',
@@ -52,7 +52,13 @@ export const Prescription: CollectionConfig = {
       editor: lexicalEditor({}),
     },
     {
+      name: 'userSource',
+      label: '用户来源',
+      type: 'text',
+    },
+    {
       name: 'source', // 数据库来源
+      defaultValue: '3',
       type: 'select',
       required: false,
       options: [
@@ -63,6 +69,10 @@ export const Prescription: CollectionConfig = {
         {
           label: '经方一百首',
           value: '2',
+        },
+        {
+          label: '用户自建',
+          value: '3',
         },
       ],
     },

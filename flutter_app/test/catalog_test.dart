@@ -107,10 +107,21 @@ void main() {
       }),
     );
     Future<Results> formulas() => repo.search(Catalog.prescription, [], [], 1);
-    await expectLater(repo.sync(), throwsA(isA<SocketException>()));
+    final progress = <int>[];
+    await expectLater(
+      repo.sync(onProgress: (_, n) => progress.add(n)),
+      throwsA(isA<SocketException>()),
+    );
+    expect(progress, [1]);
+    expect(await repo.hasLocalCatalogs(), false);
     expect((await formulas()).ready, false);
     paths.clear();
-    await Future.wait([repo.sync(), repo.sync()]);
+    await Future.wait([
+      repo.sync(onProgress: (_, n) => progress.add(n)),
+      repo.sync(),
+    ]);
+    expect(progress, [1, 2, 1]);
+    expect(await repo.hasLocalCatalogs(), true);
     expect(paths, ['status', 'full', 'full']);
     expect((await formulas()).total, 2);
     expect(

@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="Open TCM"
+        android:label="开源中医助手"
         android:name="${applicationName}"
         android:icon="@mipmap/open_tcm">
         <activity

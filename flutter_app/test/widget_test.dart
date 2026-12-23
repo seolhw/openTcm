@@ -1,10 +1,67 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_tcm/main.dart';
 import 'package:open_tcm/search_widgets.dart';
 import 'package:open_tcm/catalog.dart';
 
+import 'package:sembast/sembast.dart' show Database;
+import 'package:sembast/sembast_memory.dart' show databaseFactoryMemory;
+
+class StartupRepo extends Repository {
+  StartupRepo(Database db, {this.ready = true}) : super(database: db);
+  bool ready;
+  final download = Completer<void>();
+  int attempts = 0;
+  @override
+  Future<bool> hasLocalCatalogs() async => ready;
+  @override
+  Future<bool> sync({void Function(Catalog, int)? onProgress}) async {
+    attempts++;
+    if (ready) throw Exception('offline');
+    onProgress!(Catalog.prescription, 500);
+    if (attempts == 1) await download.future;
+    ready = true;
+    return true;
+  }
+}
+
+Future<void> start(WidgetTester tester, {bool ready = true}) async {
+  final repo = StartupRepo(
+    await databaseFactoryMemory.openDatabase('ui'),
+    ready: ready,
+  );
+  await tester.pumpWidget(MaterialApp(home: Library(repository: repo)));
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
 void main() {
+  testWidgets(
+    'initial download blocks navigation, resumes and later failures are silent',
+    (tester) async {
+      await start(tester, ready: false);
+      final repo =
+          tester.widget<Library>(find.byType(Library)).repository!
+              as StartupRepo;
+      expect(find.text('正在进行数据库同步'), findsOneWidget);
+      expect(find.text('方剂已保存 500 条'), findsOneWidget);
+      expect(find.byTooltip('菜单'), findsNothing);
+      repo.download.completeError(Exception('offline'));
+      await tester.pump();
+      expect(find.text('首次同步暂时中断'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('菜单'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(repo.attempts, 3);
+      expect(find.textContaining('同步'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('Android menu, combined filters, keyboard search and back', (
     tester,
   ) async {
@@ -30,7 +87,7 @@ void main() {
       await settle();
     }
 
-    await tester.pumpWidget(const OpenTcm());
+    await start(tester);
     expect(find.textContaining('同步'), findsNothing);
     expect(find.byIcon(Icons.sync), findsNothing);
     expect(find.text('没有找到相关结果'), findsOneWidget);
@@ -40,6 +97,7 @@ void main() {
     expect(find.text('搜索类型'), findsOneWidget);
     expect(find.text('初始数据库'), findsOneWidget);
     expect(find.text('经方100首'), findsOneWidget);
+    expect(find.text('用户自建'), findsOneWidget);
     await tester.tap(find.text('方剂'));
     await settle();
     expect(find.text('药物组成'), findsNothing);
@@ -69,7 +127,7 @@ void main() {
     addTearDown(tester.view.reset);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(const OpenTcm());
+    await start(tester);
     await tester.tap(find.byTooltip('菜单'));
     await tester.pumpAndSettle();
     final item = find.byType(PopupMenuItem<Section>).first;

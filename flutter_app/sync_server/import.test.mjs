@@ -45,6 +45,9 @@ test('allowlisted inserts, required fields and retries in isolated schema',async
    await assert.rejects(insertRows(scoped,{collection,rows:[{}]}))
    const payload={collection,rows:[row,row]}
    assert.deepEqual(await insertRows(scoped,payload),{inserted:1,skipped:1})
+   assert.deepEqual((await db.query('SELECT source,user_source FROM '+schema+'.'+collection)).rows[0],{source:'3',user_source:'用户自建'})
+   await insertRows(scoped,{collection,rows:[{...row,name:'custom',userSource:'  内部讲义  '}]})
+   assert.equal((await db.query("SELECT user_source FROM "+schema+"."+collection+" WHERE name='custom'")).rows[0].user_source,'内部讲义')
    assert.deepEqual(await insertRows(scoped,payload),{inserted:0,skipped:2})
  }
  }finally{await db.query('DROP SCHEMA '+schema+' CASCADE');await db.end()}
@@ -62,4 +65,19 @@ test('plain text extracts multiple records and checks user-provided values', asy
   assert.equal((await suggest(input,async()=>response([]))).collection,null)
   await assert.rejects(suggest(input,async()=>response(Array(101).fill({}))),/100 条/)
   await assert.rejects(suggest({...input,source:'a'.repeat(12001)}),/12000/)
+})
+
+test('source mapping supports CSV columns, batch fallback and explicit text evidence', async () => {
+  process.env.DEEPSEEK_API_KEY = 'test'
+  const model = data => async () => Response.json({choices:[{message:{content:JSON.stringify(data)}}]})
+  const csv = await suggest({headers:['名称','组成','主治','出处'],message:'缺省用内部讲义'},
+    model({collection:'tmc',mapping:{name:0,composition:1,mainIndication:2},userSource:'内部讲义'}))
+  assert.equal(csv.collection,'prescription')
+  assert.equal(csv.mapping.userSource,3)
+  assert.equal(csv.userSource,'内部讲义')
+  const text = await suggest({source:'甲 来源：讲义乙',message:'整理中药'},model({
+    collection:'tmc',rows:[{name:'甲',userSource:'讲义乙'},{name:'乙',userSource:'编造来源'}],
+  }))
+  assert.equal(text.rows[0].userSource,'讲义乙')
+  assert.equal(text.rows[1].userSource,undefined)
 })
